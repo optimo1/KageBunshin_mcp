@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kagebunshin": {
+      "command": "/Users/adilzanturaliev/Desktop/YC/KageBunshin_mcp/target/release/kagebunshin-mcp",
+      "args": [],
+      "env": {
+        "RUST_LOG": "info"
+      },
+      "disabled": false,
+      "autoApprove": ["analyze_ui_replica"]
+    }
+  }
+}
