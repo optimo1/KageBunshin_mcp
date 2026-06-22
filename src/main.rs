@@ -65,13 +65,18 @@ async fn main() {
                     }
                     Err(e) => {
                         error!("Request routing failed: {}", e);
+                        // Try to recover the request id so the client can correlate the error.
+                        let id = serde_json::from_str::<serde_json::Value>(&trimmed)
+                            .ok()
+                            .and_then(|v| v.get("id").cloned())
+                            .unwrap_or(serde_json::Value::Null);
                         let error_response = serde_json::json!({
                             "jsonrpc": "2.0",
                             "error": {
                                 "code": -32603,
                                 "message": format!("Internal error: {}", e)
                             },
-                            "id": null
+                            "id": id
                         });
                         println!("{}", serde_json::to_string(&error_response).unwrap());
                         io::stdout().flush().ok();

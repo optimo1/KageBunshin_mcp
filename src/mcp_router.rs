@@ -121,20 +121,46 @@ async fn handle_tools_list(request: JsonRpcRequest) -> Result<String, Box<dyn st
 async fn handle_analyze_ui(request: JsonRpcRequest) -> Result<String, Box<dyn std::error::Error>> {
     info!("analyze_ui_replica tool called");
 
-    // Extract image_path from params
-    let params = request.params.as_ref()
-        .ok_or_else(|| "Missing params in tool call".to_string())?;
+    let request_id = request.id.clone().unwrap_or(serde_json::Value::Null);
 
-    let image_path = params.get("image_path")
+    // Extract image_path from params.
+    // MCP `tools/call` nests arguments under params.arguments,
+    // while a direct `analyze_ui_replica` call may place them in params directly.
+    let params = match request.params.as_ref() {
+        Some(p) => p,
+        None => {
+            return build_error_response(
+                request_id,
+                -32602,
+                "Missing params in tool call".to_string(),
+                None,
+            );
+        }
+    };
+
+    let image_path = match params
+        .get("arguments")
+        .and_then(|args| args.get("image_path"))
+        .or_else(|| params.get("image_path"))
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing or invalid 'image_path' argument".to_string())?;
+    {
+        Some(p) => p,
+        None => {
+            return build_error_response(
+                request_id,
+                -32602,
+                "Missing or invalid 'image_path' argument".to_string(),
+                None,
+            );
+        }
+    };
 
     let path = Path::new(image_path);
 
     if !path.exists() {
         error!("Image path does not exist: {}", image_path);
         return build_error_response(
-            request.id.unwrap_or(serde_json::Value::Null),
+            request_id,
             -32000,
             format!("Image file not found: {}", image_path),
             None,
@@ -157,12 +183,12 @@ async fn handle_analyze_ui(request: JsonRpcRequest) -> Result<String, Box<dyn st
                 ]
             });
 
-            build_success_response(request.id.unwrap_or(serde_json::Value::Null), response)
+            build_success_response(request_id, response)
         }
         Err(e) => {
             error!("Analysis pipeline failed: {}", e);
             build_error_response(
-                request.id.unwrap_or(serde_json::Value::Null),
+                request_id,
                 -32001,
                 format!("Analysis failed: {}", e),
                 None,
@@ -313,9 +339,36 @@ mod tests {
     fn test_route_missing_image_path() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let raw = r#"{"jsonrpc":"2.0","id":1,"method":"analyze_ui_replica","params":{}}"#;
-        let result = rt.block_on(route_request(raw));
-        // Should return an error since image_path is missing
-        assert!(result.is_err());
+        let response = rt.block_on(route_request(raw)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert!(parsed.get("error").is_some());
+        assert_eq!(parsed["error"]["code"], -32602);
+        assert_eq!(parsed["id"], 1);
+    }
+
+    #[test]
+    fn test_route_tools_call_with_arguments() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // Standard MCP tools/call format: arguments nested under params.arguments
+        let raw = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"analyze_ui_replica","arguments":{"image_path":"/nonexistent/path.png"}}}"#;
+        let response = rt.block_on(route_request(raw)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&response).unwrap();
+        // Should reach the file-not-found check, not fail at argument extraction
+        assert!(parsed.get("error").is_some());
+        assert_eq!(parsed["error"]["code"], -32000);
+        assert_eq!(parsed["id"], 3);
+    }
+
+    #[test]
+    fn test_route_direct_method_with_image_path() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // Direct method call: image_path at params root
+        let raw = r#"{"jsonrpc":"2.0","id":4,"method":"analyze_ui_replica","params":{"image_path":"/nonexistent/path.png"}}"#;
+        let response = rt.block_on(route_request(raw)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert!(parsed.get("error").is_some());
+        assert_eq!(parsed["error"]["code"], -32000);
+        assert_eq!(parsed["id"], 4);
     }
 
     #[test]
